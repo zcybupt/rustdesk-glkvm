@@ -1,0 +1,9 @@
+*
+!Cargo.toml
+!Cargo.lock
+!build.rs
+!proto/
+!proto/message.proto
+!src/
+src/*
+!src/*.rs

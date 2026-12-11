@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+umask 077
+app=/userdata/rustdesk-glkvm
+exe=$app/rustdesk-glkvm
+service=$app/S99rustdesk-glkvm
+pidfile=/run/rustdesk-glkvm.pid
+
+# rcS runs S99custom and S99tailscale concurrently.
+if [ "${1:-}" = run ]; then
+    while :; do
+        addr=$(ip -o -4 addr show dev tailscale0 2>/dev/null | awk '$3 == "inet" {split($4, a, "/"); print a[1]; exit}')
+        if [ -n "$addr" ]; then
+            exec "$exe" --listen "$addr" --password-file "$app/password"
+        fi
+        sleep 2
+    done
+fi
+
+exec 9>/run/rustdesk-glkvm.lock
+flock -x 9
+managed() {
+    pid=$(cat "$pidfile" 2>/dev/null) || return 1
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$exe" ] ||
+        { [ -r "/proc/$pid/cmdline" ] && tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq "$service"; }
+}
+start() {
+    if managed; then return 0; fi
+    [ -x "$exe" ] && [ -r "$app/password" ] || return 1
+    nohup "$service" run 9>&- </dev/null >/run/rustdesk-glkvm.log 2>&1 &
+    echo "$!" >"$pidfile"
+}
+stop() {
+    if managed; then
+        kill -TERM "$pid"
+        for delay in 1 2 3 4 5 6 7 8 9 10; do
+            managed || break
+            sleep 1
+        done
+        if managed; then echo "GLKVM service is still stopping" >&2; return 1; fi
+    fi
+    : >"$pidfile"
+}
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    restart) stop && start ;;
+    status) managed && echo "running (pid $pid)" || { echo stopped; exit 1; } ;;
+    *) echo "usage: $0 {start|stop|restart|status}" >&2; exit 1 ;;
+esac
